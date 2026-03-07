@@ -1,6 +1,10 @@
+// hooks/usePatients.ts
 import { useEffect, useCallback } from 'react';
 import { usePatientStore } from '@/stores/patientStore';
-import type { PatientCreateInput } from '@/types/patient';
+import { socketService } from '@/services/socketService';
+import { patientDB } from '@/db/patientDB';
+import { patientService } from '@/services/patientService';
+import type { Patient, PatientCreateInput } from '@/types/patient';
 
 export function usePatients() {
   const {
@@ -21,15 +25,89 @@ export function usePatients() {
     selectPatient,
     clearSelection,
     refreshAll,
+    handlePatientCreated,
+    handlePatientUpdated,
+    handlePatientDeleted,
   } = usePatientStore();
 
-  // Load patients on mount
+  // ============ SYNC FROM SERVER ON MOUNT ============
   useEffect(() => {
-    loadPatients();
-    loadCounts();
-  }, []);
+    const syncFromServer = async () => {
+      console.log('🔄 Syncing patients from server...');
 
-  // Search with debounce-friendly setter
+      try {
+        // Fetch from API
+        const response = await patientService.getAll({ limit: 100 });
+        console.log('📥 Got', response.patients?.length || 0, 'patients from server');
+
+        if (response.patients && response.patients.length > 0) {
+          // Save each patient to local SQLite
+          for (const patient of response.patients) {
+            try {
+              await patientDB.upsert(patient);
+            } catch (err) {
+              console.error('Failed to upsert patient:', err);
+            }
+          }
+          console.log('💾 Saved to local SQLite');
+
+          // Reload from local DB to update state
+          await loadPatients();
+          await loadCounts();
+
+          console.log('✅ Sync complete');
+        }
+      } catch (error: any) {
+        console.error('❌ Sync failed:', error.message);
+        // Still load from local DB
+        await loadPatients();
+        await loadCounts();
+      }
+    };
+
+    syncFromServer();
+  }, [loadPatients, loadCounts]);
+
+  // ============ SOCKET.IO LISTENERS ============
+  useEffect(() => {
+    const unsubCreate = socketService.on('patient:created', async (patient: Patient) => {
+      console.log('👤 Socket: patient:created', patient.fullName);
+      try {
+        await patientDB.upsert(patient);
+        handlePatientCreated(patient);
+      } catch (error) {
+        console.error('Failed to handle patient:created:', error);
+      }
+    });
+
+    const unsubUpdate = socketService.on('patient:updated', async (patient: Patient) => {
+      console.log('👤 Socket: patient:updated', patient.fullName);
+      try {
+        await patientDB.upsert(patient);
+        handlePatientUpdated(patient);
+      } catch (error) {
+        console.error('Failed to handle patient:updated:', error);
+      }
+    });
+
+    const unsubDelete = socketService.on('patient:deleted', async (patientId: string) => {
+      console.log('👤 Socket: patient:deleted', patientId);
+      try {
+        await patientDB.delete(patientId);
+        handlePatientDeleted(patientId);
+      } catch (error) {
+        console.error('Failed to handle patient:deleted:', error);
+      }
+    });
+
+    return () => {
+      unsubCreate();
+      unsubUpdate();
+      unsubDelete();
+    };
+  }, [handlePatientCreated, handlePatientUpdated, handlePatientDeleted]);
+
+  // Search
   const handleSearch = useCallback(
     (query: string) => {
       setSearchQuery(query);
@@ -37,7 +115,7 @@ export function usePatients() {
     [setSearchQuery]
   );
 
-  // Filter by status
+  // Filter
   const handleFilter = useCallback(
     (status: string | null) => {
       setStatusFilter(status);
@@ -45,54 +123,98 @@ export function usePatients() {
     [setStatusFilter]
   );
 
-  // Add patient
+  // Add
   const handleAdd = useCallback(
     async (input: PatientCreateInput) => {
       try {
-        const patient = await addPatient(input);
+        const patient = await patientService.create(input);
+        await patientDB.upsert(patient);
+        handlePatientCreated(patient);
         return patient;
-      } catch (error) {
-        throw error;
+      } catch (error: any) {
+        console.warn('API failed, creating locally:', error.message);
+        return await addPatient(input);
       }
     },
-    [addPatient]
+    [addPatient, handlePatientCreated]
   );
 
-  // Delete with confirmation handled by caller
+  // Update
+  const handleUpdate = useCallback(
+    async (id: string, updates: Partial<PatientCreateInput>) => {
+      try {
+        const patient = await patientService.update(id, updates);
+        await patientDB.upsert(patient);
+        handlePatientUpdated(patient);
+        return patient;
+      } catch (error: any) {
+        console.warn('API failed, updating locally:', error.message);
+        await updatePatient(id, updates);
+      }
+    },
+    [updatePatient, handlePatientUpdated]
+  );
+
+  // Update status
+  const handleUpdateStatus = useCallback(
+    async (id: string, status: Patient['artStatus']) => {
+      try {
+        const patient = await patientService.updateStatus(id, status);
+        await patientDB.upsert(patient);
+        handlePatientUpdated(patient);
+      } catch (error: any) {
+        console.warn('API failed, updating locally:', error.message);
+        await updatePatientStatus(id, status);
+      }
+    },
+    [updatePatientStatus, handlePatientUpdated]
+  );
+
+  // Delete
   const handleDelete = useCallback(
     async (id: string) => {
       try {
+        await patientService.delete(id);
+        await patientDB.delete(id);
+        handlePatientDeleted(id);
+        return true;
+      } catch (error: any) {
+        console.warn('API failed, deleting locally:', error.message);
         await deletePatient(id);
         return true;
-      } catch (error) {
-        throw error;
       }
     },
-    [deletePatient]
+    [deletePatient, handlePatientDeleted]
   );
 
   // Refresh
   const handleRefresh = useCallback(async () => {
+    console.log('🔄 Manual refresh...');
+    try {
+      const response = await patientService.getAll({ limit: 100 });
+      if (response.patients) {
+        for (const patient of response.patients) {
+          await patientDB.upsert(patient);
+        }
+      }
+    } catch (error: any) {
+      console.error('Refresh failed:', error.message);
+    }
     await refreshAll();
   }, [refreshAll]);
 
   return {
-    // Data
     patients,
     selectedPatient,
     counts,
-
-    // UI state
     isLoading,
     searchQuery,
     statusFilter,
-
-    // Actions
     search: handleSearch,
     filter: handleFilter,
     add: handleAdd,
-    update: updatePatient,
-    updateStatus: updatePatientStatus,
+    update: handleUpdate,
+    updateStatus: handleUpdateStatus,
     remove: handleDelete,
     select: selectPatient,
     clearSelection,

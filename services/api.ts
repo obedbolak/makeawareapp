@@ -1,10 +1,9 @@
-//./services/api.ts
+// ./services/api.ts
 
 import axios from 'axios';
 import { Config } from '@/constants/Config';
 import { secureStorage } from '@/utils/secureStorage';
 
-// Create axios instance
 const api = axios.create({
   baseURL: Config.API_BASE_URL,
   timeout: 15000,
@@ -13,16 +12,29 @@ const api = axios.create({
   },
 });
 
-// Request interceptor - attach auth token
+// Request interceptor
 api.interceptors.request.use(
   async (config) => {
     try {
+      console.log('🔑 Getting token from secure storage...');
       const token = await secureStorage.getToken();
+
+      console.log('🔑 Token retrieved:', {
+        exists: !!token,
+        length: token?.length || 0,
+        preview: token ? token.substring(0, 30) + '...' : 'NULL',
+      });
+
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
+        console.log('✅ Authorization header set');
+      } else {
+        console.log('❌ NO TOKEN - Request will fail with 401');
       }
+
+      console.log('🌐 API Request:', config.method?.toUpperCase(), config.url);
     } catch (error) {
-      console.error('Failed to get token for request:', error);
+      console.error('❌ Error getting token:', error);
     }
     return config;
   },
@@ -31,15 +43,18 @@ api.interceptors.request.use(
   }
 );
 
-// Response interceptor - handle errors globally
+// Response interceptor
 api.interceptors.response.use(
   (response) => {
+    console.log('✅ API Response:', response.status, response.config.url);
     return response;
   },
   async (error) => {
+    console.log('❌ API Error:', error.response?.status, error.config?.url);
+    console.log('❌ Error data:', JSON.stringify(error.response?.data, null, 2));
+
     const originalRequest = error.config;
 
-    // Handle 401 - token expired
     if (error.response?.status === 401 && !originalRequest._retry) {
       originalRequest._retry = true;
 
@@ -47,7 +62,6 @@ api.interceptors.response.use(
         const refreshToken = await secureStorage.getRefreshToken();
 
         if (refreshToken) {
-          // Try to refresh token
           const response = await axios.post(`${Config.API_BASE_URL}/auth/refresh`, {
             refreshToken,
           });
@@ -55,20 +69,15 @@ api.interceptors.response.use(
           const { token: newToken } = response.data;
           await secureStorage.setToken(newToken);
 
-          // Retry original request with new token
           originalRequest.headers.Authorization = `Bearer ${newToken}`;
           return api(originalRequest);
         }
       } catch (refreshError) {
-        // Refresh failed - clear auth and redirect to login
         await secureStorage.clearAll();
-        // Navigation will be handled by auth state change
       }
     }
 
-    // Format error message
     const message = error.response?.data?.message || error.message || 'Something went wrong';
-
     return Promise.reject(new Error(message));
   }
 );

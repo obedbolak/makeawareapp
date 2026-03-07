@@ -1,3 +1,5 @@
+//app/(tabs)/patients/index.tsx
+
 import { View, Text, FlatList } from 'react-native';
 import { useEffect, useState } from 'react';
 import { router } from 'expo-router';

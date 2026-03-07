@@ -1,35 +1,60 @@
-import { View, Text, FlatList, StyleSheet } from 'react-native';
+// app/(patient-tabs)/my-appointments/index.tsx
+import { View, Text, FlatList, StyleSheet, RefreshControl, ActivityIndicator } from 'react-native';
 import { useTheme } from '@/context/ThemeContext';
-
-const appointments = [
-  {
-    id: '1',
-    date: 'Jan 20, 2025',
-    time: '9:00 AM',
-    type: 'ART Refill',
-    facility: 'Main Health Center',
-    status: 'upcoming',
-  },
-  {
-    id: '2',
-    date: 'Dec 15, 2024',
-    time: '10:30 AM',
-    type: 'Viral Load Test',
-    facility: 'Main Health Center',
-    status: 'completed',
-  },
-  {
-    id: '3',
-    date: 'Nov 10, 2024',
-    time: '8:00 AM',
-    type: 'ART Refill',
-    facility: 'Main Health Center',
-    status: 'completed',
-  },
-];
+import { useAppointments } from '@/hooks/useAppointments';
+import { format, isPast, isToday, isFuture } from 'date-fns';
 
 export default function MyAppointmentsScreen() {
   const { colors } = useTheme();
+
+  // Hook automatically uses patientId from authStore for PATIENT role
+  const { appointments, isLoading, refresh } = useAppointments();
+
+  const getStatusInfo = (appointment: any) => {
+    const date = new Date(appointment.scheduledDate);
+
+    if (appointment.status === 'completed') {
+      return { label: 'Completed', bg: colors.success + '20', text: colors.success };
+    }
+    if (appointment.status === 'cancelled') {
+      return { label: 'Cancelled', bg: colors.textTertiary + '20', text: colors.textTertiary };
+    }
+    if (appointment.status === 'missed') {
+      return { label: 'Missed', bg: colors.error + '20', text: colors.error };
+    }
+    if (isToday(date)) {
+      return { label: 'Today', bg: colors.primary + '20', text: colors.primary };
+    }
+    if (isFuture(date)) {
+      return { label: 'Upcoming', bg: colors.warning + '20', text: colors.warning };
+    }
+    if (isPast(date)) {
+      return { label: 'Missed', bg: colors.error + '20', text: colors.error };
+    }
+
+    return { label: 'Scheduled', bg: colors.info + '20', text: colors.info };
+  };
+
+  const formatAppointmentType = (type: string) => {
+    const types: Record<string, string> = {
+      drug_pickup: '💊 ART Refill',
+      viral_load: '🧪 Viral Load Test',
+      clinical_review: '👨‍⚕️ Clinical Review',
+      counseling: '💬 Counseling',
+    };
+    return types[type.toLowerCase()] || type;
+  };
+
+  if (isLoading && appointments.length === 0) {
+    return (
+      <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={[styles.loadingText, { color: colors.textSecondary }]}>
+          Loading appointments...
+        </Text>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -37,47 +62,71 @@ export default function MyAppointmentsScreen() {
         data={appointments}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.list}
-        renderItem={({ item }) => (
-          <View
-            style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.cardShadow }]}>
-            <View style={styles.cardContent}>
-              <View style={styles.cardLeft}>
-                <Text style={[styles.cardTitle, { color: colors.text }]}>{item.type}</Text>
-                <Text style={[styles.cardDate, { color: colors.textSecondary }]}>
-                  📅 {item.date} at {item.time}
+        refreshControl={
+          <RefreshControl
+            refreshing={isLoading}
+            onRefresh={refresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
+        renderItem={({ item }) => {
+          const statusInfo = getStatusInfo(item);
+
+          return (
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.card, shadowColor: colors.cardShadow },
+              ]}>
+              <View style={styles.cardHeader}>
+                <Text style={[styles.cardTitle, { color: colors.text }]}>
+                  {formatAppointmentType(item.type)}
                 </Text>
-                <Text style={[styles.cardFacility, { color: colors.textTertiary }]}>
-                  📍 {item.facility}
-                </Text>
+                <View style={[styles.badge, { backgroundColor: statusInfo.bg }]}>
+                  <Text style={[styles.badgeText, { color: statusInfo.text }]}>
+                    {statusInfo.label}
+                  </Text>
+                </View>
               </View>
-              <View
-                style={[
-                  styles.badge,
-                  {
-                    backgroundColor:
-                      item.status === 'upcoming' ? colors.warning + '20' : colors.success + '20',
-                  },
-                ]}>
-                <Text
-                  style={[
-                    styles.badgeText,
-                    {
-                      color: item.status === 'upcoming' ? colors.warning : colors.success,
-                    },
-                  ]}>
-                  {item.status === 'upcoming' ? 'Upcoming' : 'Completed'}
+
+              <View style={styles.cardBody}>
+                <Text style={[styles.cardDate, { color: colors.textSecondary }]}>
+                  📅 {format(new Date(item.scheduledDate), 'EEEE, MMMM d, yyyy')}
                 </Text>
+
+                {item.notes && (
+                  <Text style={[styles.cardNotes, { color: colors.textTertiary }]}>
+                    📝 {item.notes}
+                  </Text>
+                )}
+
+                {item.reminderSent && (
+                  <View style={styles.reminderBadge}>
+                    <Text style={[styles.reminderText, { color: colors.success }]}>
+                      ✓ Reminder sent
+                    </Text>
+                  </View>
+                )}
               </View>
             </View>
-          </View>
-        )}
+          );
+        }}
         ListEmptyComponent={
           <View style={styles.empty}>
             <Text style={styles.emptyIcon}>📅</Text>
-            <Text style={[styles.emptyText, { color: colors.textTertiary }]}>
-              No appointments yet
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>No appointments yet</Text>
+            <Text style={[styles.emptySubtext, { color: colors.textTertiary }]}>
+              Your appointments will appear here when your healthcare provider schedules them
             </Text>
           </View>
+        }
+        ListHeaderComponent={
+          appointments.length > 0 ? (
+            <Text style={[styles.headerText, { color: colors.textSecondary }]}>
+              {appointments.length} appointment{appointments.length !== 1 ? 's' : ''}
+            </Text>
+          ) : null
         }
       />
     </View>
@@ -86,7 +135,20 @@ export default function MyAppointmentsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 16,
+  },
   list: { padding: 16, paddingBottom: 20 },
+  headerText: {
+    fontSize: 14,
+    marginBottom: 12,
+  },
   card: {
     padding: 16,
     borderRadius: 16,
@@ -96,14 +158,22 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 2,
   },
-  cardContent: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  cardLeft: { flex: 1 },
-  cardTitle: { fontSize: 18, fontWeight: 'bold' },
-  cardDate: { fontSize: 14, marginTop: 4 },
-  cardFacility: { fontSize: 13, marginTop: 4 },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  cardTitle: { fontSize: 18, fontWeight: 'bold', flex: 1 },
+  cardBody: { gap: 6 },
+  cardDate: { fontSize: 14 },
+  cardNotes: { fontSize: 13, marginTop: 4 },
   badge: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999 },
   badgeText: { fontSize: 12, fontWeight: '600' },
-  empty: { alignItems: 'center', marginTop: 80 },
-  emptyIcon: { fontSize: 40, marginBottom: 12 },
-  emptyText: { fontSize: 16 },
+  reminderBadge: { marginTop: 8 },
+  reminderText: { fontSize: 12 },
+  empty: { alignItems: 'center', marginTop: 80, paddingHorizontal: 32 },
+  emptyIcon: { fontSize: 48, marginBottom: 16 },
+  emptyTitle: { fontSize: 18, fontWeight: '600', marginBottom: 8 },
+  emptySubtext: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
 });

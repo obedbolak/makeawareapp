@@ -1,8 +1,11 @@
+// hooks/useAppointments.ts
 import { useEffect, useState, useCallback } from 'react';
 import { appointmentDB } from '@/db/appointmentDB';
+import { socketService } from '@/services/socketService';
+import { useAuthStore } from '@/stores/authStore';
 import type { Appointment, AppointmentCreateInput } from '@/types/appointment';
 
-export function useAppointments(options?: { patientId?: string }) {
+export function useAppointments(options?: { patientId?: string; autoSubscribe?: boolean }) {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [upcoming, setUpcoming] = useState<Appointment[]>([]);
   const [today, setToday] = useState<Appointment[]>([]);
@@ -15,40 +18,65 @@ export function useAppointments(options?: { patientId?: string }) {
     total: 0,
   });
 
-  // Load all appointments
+  // Get patient ID from auth store if user is a patient
+  const { patientId: authPatientId, user } = useAuthStore();
+  const effectivePatientId =
+    options?.patientId || (user?.role === 'patient' ? authPatientId : undefined);
+
   const loadAppointments = useCallback(async () => {
     setIsLoading(true);
     try {
+      // 1. Try to fetch from API first
+      const { appointmentService } = await import('@/services/appointmentService');
+      const { appointments: remote } = await appointmentService.getAll({
+        patientId: effectivePatientId || undefined,
+      });
+
+      // 2. Save each to local SQLite (upsert)
+      await Promise.all(remote.map((a) => appointmentDB.upsert(a)));
+
+      // 3. Now read from local DB (or just use remote directly)
+      setAppointments(remote);
+    } catch (error) {
+      console.error('API fetch failed, falling back to local DB:', error);
+      // Fallback to local DB if offline
       const data = await appointmentDB.getAll({
-        patientId: options?.patientId,
+        patientId: effectivePatientId || undefined,
       });
       setAppointments(data);
-    } catch (error) {
-      console.error('Failed to load appointments:', error);
     } finally {
       setIsLoading(false);
     }
-  }, [options?.patientId]);
+  }, [effectivePatientId]);
 
-  // Load upcoming appointments
-  const loadUpcoming = useCallback(async (days: number = 7) => {
-    try {
-      const data = await appointmentDB.getUpcoming(days);
-      setUpcoming(data);
-    } catch (error) {
-      console.error('Failed to load upcoming:', error);
-    }
-  }, []);
+  const loadUpcoming = useCallback(
+    async (days: number = 7) => {
+      try {
+        const { appointmentService } = await import('@/services/appointmentService');
+        const remote = await appointmentService.getUpcoming(days);
+        const filtered = effectivePatientId
+          ? remote.filter((a) => a.patientId === effectivePatientId)
+          : remote;
+        setUpcoming(filtered);
+      } catch (error) {
+        console.error('Failed to load upcoming:', error);
+      }
+    },
+    [effectivePatientId]
+  );
 
-  // Load today's appointments
   const loadToday = useCallback(async () => {
     try {
-      const data = await appointmentDB.getToday();
-      setToday(data);
+      const { appointmentService } = await import('@/services/appointmentService');
+      const remote = await appointmentService.getToday();
+      const filtered = effectivePatientId
+        ? remote.filter((a) => a.patientId === effectivePatientId)
+        : remote;
+      setToday(filtered);
     } catch (error) {
       console.error('Failed to load today:', error);
     }
-  }, []);
+  }, [effectivePatientId]);
 
   // Load counts
   const loadCounts = useCallback(async () => {
@@ -60,6 +88,102 @@ export function useAppointments(options?: { patientId?: string }) {
     }
   }, []);
 
+  // Refresh all data
+  const refresh = useCallback(async () => {
+    await Promise.all([loadAppointments(), loadUpcoming(), loadToday(), loadCounts()]);
+  }, [loadAppointments, loadUpcoming, loadToday, loadCounts]);
+
+  // ============ SOCKET.IO REAL-TIME LISTENERS ============
+  useEffect(() => {
+    // Handle new appointment
+    const unsubCreate = socketService.on('appointment:created', async (appointment) => {
+      console.log('📅 Real-time: New appointment received', appointment.id);
+
+      // If filtering by patientId, only process if it matches
+      if (effectivePatientId && appointment.patientId !== effectivePatientId) {
+        return;
+      }
+
+      try {
+        // Save to local SQLite
+        await appointmentDB.upsert(appointment);
+
+        // Update state
+        setAppointments((prev) => {
+          const exists = prev.some((a) => a.id === appointment.id);
+          if (exists) return prev;
+          return [appointment, ...prev].sort(
+            (a, b) => new Date(a.scheduledDate).getTime() - new Date(b.scheduledDate).getTime()
+          );
+        });
+
+        // Refresh counts and upcoming
+        await loadCounts();
+        await loadUpcoming();
+        await loadToday();
+      } catch (error) {
+        console.error('Failed to save real-time appointment:', error);
+      }
+    });
+
+    // Handle updated appointment
+    const unsubUpdate = socketService.on('appointment:updated', async (appointment) => {
+      console.log('📅 Real-time: Appointment updated', appointment.id);
+
+      try {
+        await appointmentDB.upsert(appointment);
+
+        setAppointments((prev) => prev.map((a) => (a.id === appointment.id ? appointment : a)));
+
+        await loadCounts();
+        await loadUpcoming();
+        await loadToday();
+      } catch (error) {
+        console.error('Failed to update real-time appointment:', error);
+      }
+    });
+
+    // Handle deleted appointment
+    const unsubDelete = socketService.on('appointment:deleted', async (appointmentId) => {
+      console.log('📅 Real-time: Appointment deleted', appointmentId);
+
+      try {
+        await appointmentDB.delete(appointmentId);
+        setAppointments((prev) => prev.filter((a) => a.id !== appointmentId));
+        await loadCounts();
+        await loadUpcoming();
+        await loadToday();
+      } catch (error) {
+        console.error('Failed to delete real-time appointment:', error);
+      }
+    });
+
+    // Handle appointment reminder notification
+    const unsubReminder = socketService.on('appointment:reminder', (data) => {
+      console.log('🔔 Appointment reminder:', data.message);
+      // TODO: Show local notification
+    });
+
+    // Cleanup on unmount
+    return () => {
+      unsubCreate();
+      unsubUpdate();
+      unsubDelete();
+      unsubReminder();
+    };
+  }, [effectivePatientId, loadCounts, loadUpcoming, loadToday]);
+
+  // Subscribe to specific patient if autoSubscribe is enabled (for staff)
+  useEffect(() => {
+    if (options?.autoSubscribe && options?.patientId) {
+      socketService.subscribeToPatient(options.patientId);
+
+      return () => {
+        socketService.unsubscribeFromPatient(options.patientId!);
+      };
+    }
+  }, [options?.autoSubscribe, options?.patientId]);
+
   // Load on mount
   useEffect(() => {
     loadAppointments();
@@ -68,55 +192,24 @@ export function useAppointments(options?: { patientId?: string }) {
     loadCounts();
   }, [loadAppointments, loadUpcoming, loadToday, loadCounts]);
 
-  // Add appointment
-  const add = useCallback(
-    async (input: AppointmentCreateInput) => {
-      try {
-        const appointment = await appointmentDB.create(input);
-        setAppointments((prev) => [appointment, ...prev]);
-        await loadUpcoming();
-        await loadToday();
-        await loadCounts();
-        return appointment;
-      } catch (error) {
-        throw error;
-      }
-    },
-    [loadUpcoming, loadToday, loadCounts]
-  );
+  // Add appointment (via API)
+  const add = useCallback(async (input: AppointmentCreateInput) => {
+    const { appointmentService } = await import('@/services/appointmentService');
+    const appointment = await appointmentService.create(input);
+    return appointment;
+  }, []);
 
   // Update status
-  const updateStatus = useCallback(
-    async (id: string, status: Appointment['status']) => {
-      try {
-        await appointmentDB.updateStatus(id, status);
-        setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
-        await loadCounts();
-      } catch (error) {
-        throw error;
-      }
-    },
-    [loadCounts]
-  );
+  const updateStatus = useCallback(async (id: string, status: Appointment['status']) => {
+    const { appointmentService } = await import('@/services/appointmentService');
+    await appointmentService.updateStatus(id, status);
+  }, []);
 
   // Delete appointment
-  const remove = useCallback(
-    async (id: string) => {
-      try {
-        await appointmentDB.delete(id);
-        setAppointments((prev) => prev.filter((a) => a.id !== id));
-        await loadCounts();
-      } catch (error) {
-        throw error;
-      }
-    },
-    [loadCounts]
-  );
-
-  // Refresh all
-  const refresh = useCallback(async () => {
-    await Promise.all([loadAppointments(), loadUpcoming(), loadToday(), loadCounts()]);
-  }, [loadAppointments, loadUpcoming, loadToday, loadCounts]);
+  const remove = useCallback(async (id: string) => {
+    const { appointmentService } = await import('@/services/appointmentService');
+    await appointmentService.delete(id);
+  }, []);
 
   return {
     appointments,
@@ -124,6 +217,7 @@ export function useAppointments(options?: { patientId?: string }) {
     today,
     counts,
     isLoading,
+    patientId: effectivePatientId,
 
     add,
     updateStatus,

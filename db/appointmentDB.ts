@@ -228,6 +228,65 @@ export const appointmentDB = {
   },
 
   // ==================
+  // UPSERT (for real-time sync)
+  // ==================
+  async upsert(appointment: Appointment): Promise<Appointment> {
+    const db = await getDatabase();
+    const timestamp = now();
+
+    // Check if exists
+    const existing = await db.getFirstAsync('SELECT id FROM appointments WHERE id = ?', [
+      appointment.id,
+    ]);
+
+    if (existing) {
+      // Update existing
+      await db.runAsync(
+        `UPDATE appointments SET
+          patient_id = ?,
+          type = ?,
+          scheduled_date = ?,
+          status = ?,
+          reminder_sent = ?,
+          notes = ?,
+          updated_at = ?
+        WHERE id = ?`,
+        [
+          appointment.patientId,
+          appointment.type,
+          appointment.scheduledDate,
+          appointment.status,
+          appointment.reminderSent ? 1 : 0,
+          appointment.notes || null,
+          timestamp,
+          appointment.id,
+        ]
+      );
+    } else {
+      // Insert new
+      await db.runAsync(
+        `INSERT INTO appointments (
+          id, patient_id, type, scheduled_date, status,
+          reminder_sent, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          appointment.id,
+          appointment.patientId,
+          appointment.type,
+          appointment.scheduledDate,
+          appointment.status,
+          appointment.reminderSent ? 1 : 0,
+          appointment.notes || null,
+          appointment.createdAt || timestamp,
+          timestamp,
+        ]
+      );
+    }
+
+    return appointment;
+  },
+
+  // ==================
   // NEEDS REMINDER (not yet sent, within reminder window)
   // ==================
   async getNeedingReminder(hoursBeforeAppointment: number = 24): Promise<Appointment[]> {
@@ -247,5 +306,17 @@ export const appointmentDB = {
       [reminderWindow.toISOString()]
     );
     return results.map(mapRow);
+  },
+
+  // ==================
+  // BULK UPSERT (for sync)
+  // ==================
+  async bulkUpsert(appointments: Appointment[]): Promise<number> {
+    let count = 0;
+    for (const appointment of appointments) {
+      await this.upsert(appointment);
+      count++;
+    }
+    return count;
   },
 };

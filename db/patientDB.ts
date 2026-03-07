@@ -1,3 +1,4 @@
+// db/patientDB.ts
 import { getDatabase, generateId, now } from './database';
 import type { Patient, PatientCreateInput } from '@/types/patient';
 
@@ -71,6 +72,92 @@ export const patientDB = {
   },
 
   // ==================
+  // UPSERT (for real-time sync)
+  // ==================
+  async upsert(patient: Patient): Promise<Patient> {
+    const db = await getDatabase();
+    const timestamp = now();
+
+    // Check if exists
+    const existing = await db.getFirstAsync('SELECT id FROM patients WHERE id = ?', [patient.id]);
+
+    if (existing) {
+      // Update existing
+      await db.runAsync(
+        `UPDATE patients SET
+          unique_code = ?,
+          full_name = ?,
+          date_of_birth = ?,
+          gender = ?,
+          phone = ?,
+          alternate_phone = ?,
+          address = ?,
+          art_start_date = ?,
+          current_regimen = ?,
+          art_status = ?,
+          next_appointment_date = ?,
+          updated_at = ?
+        WHERE id = ?`,
+        [
+          patient.uniqueCode,
+          patient.fullName,
+          patient.dateOfBirth,
+          patient.gender,
+          patient.phone,
+          patient.alternatePhone || null,
+          patient.address || null,
+          patient.artStartDate,
+          patient.currentRegimen,
+          patient.artStatus,
+          patient.nextAppointmentDate || null,
+          timestamp,
+          patient.id,
+        ]
+      );
+    } else {
+      // Insert new
+      await db.runAsync(
+        `INSERT INTO patients (
+          id, unique_code, full_name, date_of_birth, gender,
+          phone, alternate_phone, address, art_start_date,
+          current_regimen, art_status, next_appointment_date,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          patient.id,
+          patient.uniqueCode,
+          patient.fullName,
+          patient.dateOfBirth,
+          patient.gender,
+          patient.phone,
+          patient.alternatePhone || null,
+          patient.address || null,
+          patient.artStartDate,
+          patient.currentRegimen,
+          patient.artStatus,
+          patient.nextAppointmentDate || null,
+          patient.createdAt || timestamp,
+          timestamp,
+        ]
+      );
+    }
+
+    return patient;
+  },
+
+  // ==================
+  // BULK UPSERT (for sync)
+  // ==================
+  async bulkUpsert(patients: Patient[]): Promise<number> {
+    let count = 0;
+    for (const patient of patients) {
+      await this.upsert(patient);
+      count++;
+    }
+    return count;
+  },
+
+  // ==================
   // READ ALL
   // ==================
   async getAll(options?: {
@@ -116,6 +203,17 @@ export const patientDB = {
   async getById(id: string): Promise<Patient | null> {
     const db = await getDatabase();
     const row = await db.getFirstAsync('SELECT * FROM patients WHERE id = ?', [id]);
+    return row ? mapRow(row) : null;
+  },
+
+  // ==================
+  // GET BY UNIQUE CODE
+  // ==================
+  async getByUniqueCode(uniqueCode: string): Promise<Patient | null> {
+    const db = await getDatabase();
+    const row = await db.getFirstAsync('SELECT * FROM patients WHERE unique_code = ?', [
+      uniqueCode,
+    ]);
     return row ? mapRow(row) : null;
   },
 

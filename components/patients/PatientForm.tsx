@@ -24,7 +24,9 @@ export function PatientForm({
 
   const [fullName, setFullName] = useState(initialData?.fullName || '');
   const [dateOfBirth, setDateOfBirth] = useState(initialData?.dateOfBirth || '');
-  const [gender, setGender] = useState<'male' | 'female'>(initialData?.gender || 'male');
+  const [gender, setGender] = useState<'MALE' | 'FEMALE'>(
+    (initialData?.gender?.toUpperCase() as 'MALE' | 'FEMALE') || 'MALE'
+  );
   const [phone, setPhone] = useState(initialData?.phone || '');
   const [alternatePhone, setAlternatePhone] = useState(initialData?.alternatePhone || '');
   const [address, setAddress] = useState(initialData?.address || '');
@@ -52,7 +54,7 @@ export function PatientForm({
       await onSubmit({
         fullName,
         dateOfBirth,
-        gender,
+        gender, // Already uppercase
         phone,
         alternatePhone: alternatePhone || undefined,
         address: address || undefined,
@@ -96,13 +98,16 @@ export function PatientForm({
             Gender *
           </Text>
           <View className="flex-row gap-3">
-            {Config.GENDERS.map((g) => (
+            {[
+              { label: 'Male', value: 'MALE' as const },
+              { label: 'Female', value: 'FEMALE' as const },
+            ].map((g) => (
               <TouchableOpacity
                 key={g.value}
-                onPress={() => setGender(g.value as 'male' | 'female')}
+                onPress={() => setGender(g.value)}
                 className={`h-14 flex-1 items-center justify-center rounded-xl border ${
                   gender === g.value
-                    ? 'bg-primary-light border-primary'
+                    ? 'border-primary bg-primary-light'
                     : isDark
                       ? 'border-gray-700 bg-gray-800'
                       : 'border-gray-200 bg-white'
@@ -175,7 +180,7 @@ export function PatientForm({
                 onPress={() => setCurrentRegimen(regimen)}
                 className={`rounded-xl border px-4 py-3 ${
                   currentRegimen === regimen
-                    ? 'bg-primary-light border-primary'
+                    ? 'border-primary bg-primary-light'
                     : isDark
                       ? 'border-gray-700 bg-gray-800'
                       : 'border-gray-200 bg-white'

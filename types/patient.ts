@@ -25,7 +25,7 @@ export interface ViralLoadResult {
 export interface PatientCreateInput {
   fullName: string;
   dateOfBirth: string;
-  gender: 'male' | 'female';
+  gender: 'male' | 'female' | 'MALE' | 'FEMALE';
   phone: string;
   alternatePhone?: string;
   address?: string;

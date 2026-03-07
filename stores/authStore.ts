@@ -1,3 +1,4 @@
+// stores/authStore.ts
 import { create } from 'zustand';
 import { secureStorage } from '@/utils/secureStorage';
 import { storage, STORAGE_KEYS } from '@/utils/storage';
@@ -11,10 +12,12 @@ interface AuthState {
   refreshToken: string | null;
   isLoading: boolean;
   isAuthenticated: boolean;
+  patientId: string | null; // <-- ADD THIS
 
   setUser: (user: User | null) => void;
   setToken: (token: string | null) => void;
   setTokens: (token: string, refreshToken: string) => void;
+  setPatientId: (patientId: string | null) => void; // <-- ADD THIS
 
   loadStoredAuth: () => Promise<void>;
   login: (email: string, password: string) => Promise<User>;
@@ -35,26 +38,44 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   refreshToken: null,
   isLoading: false,
   isAuthenticated: false,
+  patientId: null, // <-- ADD THIS
 
   setUser: (user) => set({ user, isAuthenticated: !!user }),
   setToken: (token) => set({ token, isAuthenticated: !!token }),
   setTokens: (token, refreshToken) => set({ token, refreshToken }),
+  setPatientId: (patientId) => set({ patientId }), // <-- ADD THIS
 
   loadStoredAuth: async () => {
     try {
       const token = await secureStorage.getToken();
       const refreshToken = await secureStorage.getRefreshToken();
       const user = await storage.get<User>(STORAGE_KEYS.USER_PROFILE);
+      const patientId = await storage.get<string>(STORAGE_KEYS.PATIENT_ID); // <-- ADD THIS
 
       if (token && user) {
-        set({ token, refreshToken, user, isAuthenticated: true });
-        socketService.connect(token);
+        set({ token, refreshToken, user, patientId, isAuthenticated: true });
+
+        // Connect socket and setup patient link listener
+        socketService.connect(token, user.role);
+        setupPatientLinkListener(set);
       } else {
-        set({ token: null, refreshToken: null, user: null, isAuthenticated: false });
+        set({
+          token: null,
+          refreshToken: null,
+          user: null,
+          patientId: null,
+          isAuthenticated: false,
+        });
       }
     } catch (error) {
       console.error('Failed to load stored auth:', error);
-      set({ token: null, refreshToken: null, user: null, isAuthenticated: false });
+      set({
+        token: null,
+        refreshToken: null,
+        user: null,
+        patientId: null,
+        isAuthenticated: false,
+      });
     }
   },
 
@@ -68,6 +89,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await storage.set(STORAGE_KEYS.USER_PROFILE, user);
 
       socketService.connect(token, user.role);
+
+      // Setup listener for patient linking
+      setupPatientLinkListener(set);
 
       set({
         token,
@@ -97,12 +121,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: async () => {
     console.log('authStore: Starting logout...');
-
-    // Set loading state
     set({ isLoading: true });
 
     try {
-      // 1. Disconnect socket first (safely)
       try {
         socketService.disconnect();
         console.log('authStore: Socket disconnected');
@@ -110,7 +131,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         console.warn('authStore: Socket disconnect error (ignored):', socketError);
       }
 
-      // 2. Clear secure storage
       try {
         await secureStorage.clearAll();
         console.log('authStore: Secure storage cleared');
@@ -118,19 +138,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         console.warn('authStore: Secure storage error (ignored):', storageError);
       }
 
-      // 3. Clear async storage
       try {
         await storage.remove(STORAGE_KEYS.USER_PROFILE);
+        await storage.remove(STORAGE_KEYS.PATIENT_ID); // <-- ADD THIS
         console.log('authStore: User profile removed');
       } catch (asyncError) {
         console.warn('authStore: Async storage error (ignored):', asyncError);
       }
 
-      // 4. Reset state
       set({
         user: null,
         token: null,
         refreshToken: null,
+        patientId: null, // <-- ADD THIS
         isLoading: false,
         isAuthenticated: false,
       });
@@ -139,11 +159,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch (error) {
       console.error('authStore: Logout error:', error);
 
-      // Force reset state even on error
       set({
         user: null,
         token: null,
         refreshToken: null,
+        patientId: null, // <-- ADD THIS
         isLoading: false,
         isAuthenticated: false,
       });
@@ -165,3 +185,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 }));
+
+// Helper to setup patient link listener
+function setupPatientLinkListener(set: any) {
+  socketService.on('patient:linked', async (data) => {
+    console.log('🔗 Patient linked:', data.patientId);
+    await storage.set(STORAGE_KEYS.PATIENT_ID, data.patientId);
+    set({ patientId: data.patientId });
+  });
+}

@@ -7,6 +7,7 @@ export const STORAGE_KEYS = {
   USER_PROFILE: 'user_profile',
   LAST_SYNC: 'last_sync_timestamp',
   USER_PREFERENCES: 'user_preferences',
+  PATIENT_ID: 'patient_id', // <-- ADD THIS
 } as const;
 
 export const storage = {

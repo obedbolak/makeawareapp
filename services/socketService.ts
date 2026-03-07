@@ -22,6 +22,15 @@ export interface ServerToClientEvents {
   // Sync events
   'sync:required': (tables: string[]) => void;
   'sync:completed': (result: { synced: number; failed: number }) => void;
+  // Patient linking (when patient user connects)
+  'patient:linked': (data: { patientId: string }) => void;
+
+  // Sync data received
+  'sync:data': (data: any) => void;
+  'sync:result': (result: any) => void;
+
+  // Pong response
+  pong: (data: { timestamp: number }) => void;
 
   // General
   notification: (data: { title: string; message: string; type: string }) => void;
