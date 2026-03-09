@@ -1,4 +1,3 @@
-// stores/authStore.ts
 import { create } from 'zustand';
 import { secureStorage } from '@/utils/secureStorage';
 import { storage, STORAGE_KEYS } from '@/utils/storage';
@@ -12,21 +11,21 @@ interface AuthState {
   refreshToken: string | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  patientId: string | null; // <-- ADD THIS
+  patientId: string | null;
 
   setUser: (user: User | null) => void;
   setToken: (token: string | null) => void;
   setTokens: (token: string, refreshToken: string) => void;
-  setPatientId: (patientId: string | null) => void; // <-- ADD THIS
+  setPatientId: (patientId: string | null) => void;
 
   loadStoredAuth: () => Promise<void>;
-  login: (email: string, password: string) => Promise<User>;
+  login: (identifier: string, password: string) => Promise<User>; // Changed: email -> identifier
   register: (data: {
     fullName: string;
-    email: string;
+    email?: string;
+    phone?: string;
     password: string;
     role: RegisterRole;
-    phone?: string;
   }) => Promise<void>;
   logout: () => Promise<void>;
   updateProfile: (updates: Partial<User>) => Promise<void>;
@@ -38,24 +37,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   refreshToken: null,
   isLoading: false,
   isAuthenticated: false,
-  patientId: null, // <-- ADD THIS
+  patientId: null,
 
   setUser: (user) => set({ user, isAuthenticated: !!user }),
   setToken: (token) => set({ token, isAuthenticated: !!token }),
   setTokens: (token, refreshToken) => set({ token, refreshToken }),
-  setPatientId: (patientId) => set({ patientId }), // <-- ADD THIS
+  setPatientId: (patientId) => set({ patientId }),
 
   loadStoredAuth: async () => {
     try {
       const token = await secureStorage.getToken();
       const refreshToken = await secureStorage.getRefreshToken();
       const user = await storage.get<User>(STORAGE_KEYS.USER_PROFILE);
-      const patientId = await storage.get<string>(STORAGE_KEYS.PATIENT_ID); // <-- ADD THIS
+      const patientId = await storage.get<string>(STORAGE_KEYS.PATIENT_ID);
 
       if (token && user) {
         set({ token, refreshToken, user, patientId, isAuthenticated: true });
-
-        // Connect socket and setup patient link listener
         socketService.connect(token, user.role);
         setupPatientLinkListener(set);
       } else {
@@ -79,18 +76,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  login: async (email: string, password: string) => {
+  /**
+   * Login with email OR phone number
+   */
+  login: async (identifier: string, password: string) => {
     set({ isLoading: true });
     try {
-      const { token, refreshToken, user } = await authService.login({ email, password });
+      const { token, refreshToken, user } = await authService.login({
+        identifier,
+        password,
+      });
 
       await secureStorage.setToken(token);
       await secureStorage.setRefreshToken(refreshToken);
       await storage.set(STORAGE_KEYS.USER_PROFILE, user);
 
       socketService.connect(token, user.role);
-
-      // Setup listener for patient linking
       setupPatientLinkListener(set);
 
       set({
@@ -140,7 +141,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       try {
         await storage.remove(STORAGE_KEYS.USER_PROFILE);
-        await storage.remove(STORAGE_KEYS.PATIENT_ID); // <-- ADD THIS
+        await storage.remove(STORAGE_KEYS.PATIENT_ID);
         console.log('authStore: User profile removed');
       } catch (asyncError) {
         console.warn('authStore: Async storage error (ignored):', asyncError);
@@ -150,7 +151,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         user: null,
         token: null,
         refreshToken: null,
-        patientId: null, // <-- ADD THIS
+        patientId: null,
         isLoading: false,
         isAuthenticated: false,
       });
@@ -163,7 +164,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         user: null,
         token: null,
         refreshToken: null,
-        patientId: null, // <-- ADD THIS
+        patientId: null,
         isLoading: false,
         isAuthenticated: false,
       });

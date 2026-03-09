@@ -105,7 +105,7 @@ export default function AddAppointmentScreen() {
             <TouchableOpacity
               onPress={() => setSelectedPatient(null)}
               className={`mb-4 flex-row items-center rounded-xl border p-4 ${
-                isDark ? 'border-primary bg-gray-800' : 'bg-primary-light border-primary'
+                isDark ? 'border-primary bg-gray-800' : 'border-primary bg-primary-light'
               }`}>
               <Ionicons name="person" size={20} color={colors.primary} />
               <View className="ml-3 flex-1">

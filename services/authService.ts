@@ -3,9 +3,14 @@ import { API_ENDPOINTS } from '@/utils/constants';
 import type { LoginRequest, RegisterRequest, User } from '@/types/auth';
 
 export const authService = {
+  /**
+   * Login with email OR phone number
+   */
   async login(data: LoginRequest): Promise<{ token: string; refreshToken: string; user: User }> {
-    const response = await api.post(API_ENDPOINTS.AUTH.LOGIN, data);
-    // API returns { success, message, data: { token, refreshToken, user } }
+    const response = await api.post(API_ENDPOINTS.AUTH.LOGIN, {
+      identifier: data.identifier,
+      password: data.password,
+    });
     return response.data.data;
   },
 
@@ -19,8 +24,9 @@ export const authService = {
     return response.data.data;
   },
 
-  async forgotPassword(email: string): Promise<{ message: string }> {
-    const response = await api.post(API_ENDPOINTS.AUTH.FORGOT_PASSWORD, { email });
+  async forgotPassword(identifier: string): Promise<{ message: string }> {
+    // Can send reset to email or phone
+    const response = await api.post(API_ENDPOINTS.AUTH.FORGOT_PASSWORD, { identifier });
     return response.data;
   },
 

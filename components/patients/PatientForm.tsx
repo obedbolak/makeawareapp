@@ -1,5 +1,6 @@
 import { View, Text, TouchableOpacity, ScrollView, Alert } from 'react-native';
 import { useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -12,6 +13,7 @@ interface PatientFormProps {
   onSubmit: (data: PatientCreateInput) => Promise<void>;
   isLoading?: boolean;
   submitLabel?: string;
+  isEditing?: boolean;
 }
 
 export function PatientForm({
@@ -19,9 +21,11 @@ export function PatientForm({
   onSubmit,
   isLoading = false,
   submitLabel = 'Save Patient',
+  isEditing = false,
 }: PatientFormProps) {
   const { colors, isDark } = useTheme();
 
+  // Patient info
   const [fullName, setFullName] = useState(initialData?.fullName || '');
   const [dateOfBirth, setDateOfBirth] = useState(initialData?.dateOfBirth || '');
   const [gender, setGender] = useState<'MALE' | 'FEMALE'>(
@@ -32,6 +36,12 @@ export function PatientForm({
   const [address, setAddress] = useState(initialData?.address || '');
   const [artStartDate, setArtStartDate] = useState(initialData?.artStartDate || '');
   const [currentRegimen, setCurrentRegimen] = useState(initialData?.currentRegimen || '');
+
+  // Login credentials (optional)
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showCredentials, setShowCredentials] = useState(false);
+
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const handleSubmit = async () => {
@@ -41,6 +51,8 @@ export function PatientForm({
       phone,
       artStartDate,
       currentRegimen,
+      email: email || undefined,
+      password: password || undefined,
     });
 
     if (!validation.isValid) {
@@ -54,12 +66,14 @@ export function PatientForm({
       await onSubmit({
         fullName,
         dateOfBirth,
-        gender, // Already uppercase
+        gender,
         phone,
         alternatePhone: alternatePhone || undefined,
         address: address || undefined,
         artStartDate,
         currentRegimen,
+        ...(email && { email }),
+        ...(password && { password }),
       });
     } catch (error) {
       Alert.alert('Error', 'Failed to save patient. Please try again.');
@@ -69,6 +83,11 @@ export function PatientForm({
   return (
     <ScrollView showsVerticalScrollIndicator={false}>
       <View className="pb-8">
+        {/* ============ PATIENT INFORMATION ============ */}
+        <Text className={`mb-4 text-lg font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}>
+          Patient Information
+        </Text>
+
         {/* Full Name */}
         <Input
           label="Full Name *"
@@ -153,6 +172,11 @@ export function PatientForm({
           icon="location-outline"
         />
 
+        {/* ============ ART INFORMATION ============ */}
+        <Text className={`mb-4 mt-6 text-lg font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}>
+          ART Information
+        </Text>
+
         {/* ART Start Date */}
         <Input
           label="ART Start Date *"
@@ -199,6 +223,115 @@ export function PatientForm({
             ))}
           </View>
         </View>
+
+        {/* ============ LOGIN CREDENTIALS (Only for new patients) ============ */}
+        {!isEditing && (
+          <View className="mb-6">
+            {/* Collapsible Header */}
+            <TouchableOpacity
+              onPress={() => setShowCredentials(!showCredentials)}
+              className={`flex-row items-center justify-between rounded-xl border p-4 ${
+                isDark ? 'border-gray-700 bg-gray-800' : 'border-gray-200 bg-white'
+              }`}>
+              <View className="flex-row items-center">
+                <Ionicons name="key-outline" size={20} color={colors.primary} />
+                <Text
+                  className={`ml-3 text-base font-semibold ${
+                    isDark ? 'text-white' : 'text-gray-900'
+                  }`}>
+                  Login Credentials
+                </Text>
+                <View
+                  className={`ml-2 rounded-full px-2 py-0.5 ${
+                    isDark ? 'bg-gray-700' : 'bg-gray-100'
+                  }`}>
+                  <Text className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                    Optional
+                  </Text>
+                </View>
+              </View>
+              <Ionicons
+                name={showCredentials ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={colors.textSecondary}
+              />
+            </TouchableOpacity>
+
+            {/* Credentials Fields */}
+            {showCredentials && (
+              <View
+                className={`mt-3 rounded-xl border p-4 ${
+                  isDark ? 'border-gray-700 bg-gray-800/50' : 'border-gray-100 bg-gray-50'
+                }`}>
+                {/* Info Text */}
+                <View
+                  className={`mb-4 flex-row items-start rounded-lg p-3 ${
+                    isDark ? 'bg-blue-900/30' : 'bg-blue-50'
+                  }`}>
+                  <Ionicons
+                    name="information-circle"
+                    size={20}
+                    color={colors.primary}
+                    style={{ marginTop: 2 }}
+                  />
+                  <Text
+                    className={`ml-2 flex-1 text-sm leading-5 ${
+                      isDark ? 'text-blue-300' : 'text-blue-700'
+                    }`}>
+                    Set up login credentials so the patient can access their health information via
+                    the app. If left empty, credentials will be auto-generated.
+                  </Text>
+                </View>
+
+                {/* Email */}
+                <Input
+                  label="Email Address"
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="patient@example.com"
+                  icon="mail-outline"
+                  error={errors.email}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoComplete="email"
+                />
+
+                {/* Password */}
+                <Input
+                  label="Password"
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Min 6 characters"
+                  icon="lock-closed-outline"
+                  error={errors.password}
+                  isPassword
+                />
+
+                {/* Auto-generate hint */}
+                <View
+                  className={`flex-row items-start rounded-lg p-3 ${
+                    isDark ? 'bg-amber-900/20' : 'bg-amber-50'
+                  }`}>
+                  <Ionicons
+                    name="bulb-outline"
+                    size={18}
+                    color={isDark ? '#fbbf24' : '#d97706'}
+                    style={{ marginTop: 2 }}
+                  />
+                  <Text
+                    className={`ml-2 flex-1 text-xs leading-4 ${
+                      isDark ? 'text-amber-300' : 'text-amber-700'
+                    }`}>
+                    <Text className="font-semibold">Tip: </Text>
+                    If no email is provided, patient can login with their phone number. If no
+                    password is set, one will be auto-generated (last 4 digits of phone + birth
+                    year, e.g., "56781990").
+                  </Text>
+                </View>
+              </View>
+            )}
+          </View>
+        )}
 
         {/* Submit */}
         <Button

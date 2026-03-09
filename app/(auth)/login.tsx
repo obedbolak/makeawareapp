@@ -15,20 +15,39 @@ import { useTheme } from '@/context/ThemeContext';
 import { useAuthStore } from '@/stores/authStore';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
-import { validateLoginForm } from '@/utils/validators';
 
 const ONBOARDING_KEY = 'hasCompletedOnboarding';
 
+// Simple validation
+function validateLoginForm(identifier: string, password: string) {
+  const errors: Record<string, string> = {};
+
+  if (!identifier.trim()) {
+    errors.identifier = 'Email or phone number is required';
+  }
+
+  if (!password) {
+    errors.password = 'Password is required';
+  } else if (password.length < 6) {
+    errors.password = 'Password must be at least 6 characters';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
 export default function LoginScreen() {
   const { colors, isDark } = useTheme();
-  const { login, isLoading, user } = useAuthStore();
+  const { login, isLoading } = useAuthStore();
 
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState(''); // Can be email OR phone
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const handleLogin = async () => {
-    const validation = validateLoginForm(email, password);
+    const validation = validateLoginForm(identifier, password);
     if (!validation.isValid) {
       setErrors(validation.errors);
       return;
@@ -37,7 +56,7 @@ export default function LoginScreen() {
     setErrors({});
 
     try {
-      const loggedInUser = await login(email, password);
+      const loggedInUser = await login(identifier.trim(), password);
 
       const onboarded = await SecureStore.getItemAsync(ONBOARDING_KEY);
 
@@ -53,8 +72,15 @@ export default function LoginScreen() {
       }
     } catch (error: any) {
       console.error('Login error:', error);
-      Alert.alert('Login Failed', error.message || 'Invalid email or password. Please try again.');
+      Alert.alert('Login Failed', error.message || 'Invalid credentials. Please try again.');
     }
+  };
+
+  // Determine icon based on input
+  const getInputIcon = () => {
+    if (!identifier) return 'person-outline';
+    if (identifier.includes('@')) return 'mail-outline';
+    return 'call-outline';
   };
 
   return (
@@ -84,15 +110,15 @@ export default function LoginScreen() {
 
           {/* Form */}
           <Input
-            label="Email Address"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="Enter your email"
-            icon="mail-outline"
-            error={errors.email}
+            label="Email or Phone Number"
+            value={identifier}
+            onChangeText={setIdentifier}
+            placeholder="Enter email or phone number"
+            icon={getInputIcon()}
+            error={errors.identifier}
             keyboardType="email-address"
             autoCapitalize="none"
-            autoComplete="email"
+            autoComplete="username"
           />
 
           <Input

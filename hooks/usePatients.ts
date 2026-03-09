@@ -36,12 +36,10 @@ export function usePatients() {
       console.log('🔄 Syncing patients from server...');
 
       try {
-        // Fetch from API
         const response = await patientService.getAll({ limit: 100 });
         console.log('📥 Got', response.patients?.length || 0, 'patients from server');
 
         if (response.patients && response.patients.length > 0) {
-          // Save each patient to local SQLite
           for (const patient of response.patients) {
             try {
               await patientDB.upsert(patient);
@@ -51,15 +49,12 @@ export function usePatients() {
           }
           console.log('💾 Saved to local SQLite');
 
-          // Reload from local DB to update state
           await loadPatients();
           await loadCounts();
-
           console.log('✅ Sync complete');
         }
       } catch (error: any) {
         console.error('❌ Sync failed:', error.message);
-        // Still load from local DB
         await loadPatients();
         await loadCounts();
       }
@@ -73,6 +68,13 @@ export function usePatients() {
     const unsubCreate = socketService.on('patient:created', async (patient: Patient) => {
       console.log('👤 Socket: patient:created', patient.fullName);
       try {
+        // Check if already exists (to avoid duplicate insert)
+        const existing = await patientDB.getById(patient.id);
+        if (existing) {
+          console.log('⏭️ Patient already exists locally, skipping');
+          return;
+        }
+
         await patientDB.upsert(patient);
         handlePatientCreated(patient);
       } catch (error) {
@@ -123,12 +125,20 @@ export function usePatients() {
     [setStatusFilter]
   );
 
-  // Add
+  // Add - API creates, socket handles local DB
   const handleAdd = useCallback(
     async (input: PatientCreateInput) => {
       try {
         const patient = await patientService.create(input);
-        await patientDB.upsert(patient);
+
+        // Save to local DB immediately (socket might be delayed)
+        try {
+          await patientDB.upsert(patient);
+        } catch (dbError) {
+          // Ignore if already exists (socket might have been faster)
+          console.log('Local DB update handled by socket or already exists');
+        }
+
         handlePatientCreated(patient);
         return patient;
       } catch (error: any) {
@@ -144,7 +154,13 @@ export function usePatients() {
     async (id: string, updates: Partial<PatientCreateInput>) => {
       try {
         const patient = await patientService.update(id, updates);
-        await patientDB.upsert(patient);
+
+        try {
+          await patientDB.upsert(patient);
+        } catch (dbError) {
+          console.log('Local DB update handled by socket');
+        }
+
         handlePatientUpdated(patient);
         return patient;
       } catch (error: any) {
@@ -160,7 +176,13 @@ export function usePatients() {
     async (id: string, status: Patient['artStatus']) => {
       try {
         const patient = await patientService.updateStatus(id, status);
-        await patientDB.upsert(patient);
+
+        try {
+          await patientDB.upsert(patient);
+        } catch (dbError) {
+          console.log('Local DB update handled by socket');
+        }
+
         handlePatientUpdated(patient);
       } catch (error: any) {
         console.warn('API failed, updating locally:', error.message);
@@ -194,7 +216,11 @@ export function usePatients() {
       const response = await patientService.getAll({ limit: 100 });
       if (response.patients) {
         for (const patient of response.patients) {
-          await patientDB.upsert(patient);
+          try {
+            await patientDB.upsert(patient);
+          } catch (err) {
+            // Ignore individual upsert errors
+          }
         }
       }
     } catch (error: any) {

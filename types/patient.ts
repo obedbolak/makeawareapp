@@ -31,4 +31,18 @@ export interface PatientCreateInput {
   address?: string;
   artStartDate: string;
   currentRegimen: string;
+  // Optional credentials for patient login
+  email?: string;
+  password?: string;
+}
+
+// Response includes credentials when patient is created
+export interface PatientCreateResponse extends Patient {
+  credentials?: {
+    userId: string;
+    artNumber: string;
+    loginIdentifier: string; // email or phone
+    loginMethod: 'email' | 'phone';
+    temporaryPassword?: string; // Only if auto-generated
+  };
 }

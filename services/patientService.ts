@@ -1,7 +1,7 @@
 // services/patientService.ts
 import api from './api';
 import { API_ENDPOINTS } from '@/utils/constants';
-import type { Patient, PatientCreateInput } from '@/types/patient';
+import type { Patient, PatientCreateInput, PatientCreateResponse } from '@/types/patient';
 
 export const patientService = {
   // Get all patients
@@ -28,15 +28,34 @@ export const patientService = {
     return response.data.data || response.data;
   },
 
-  // Create patient
-  async create(data: PatientCreateInput): Promise<Patient> {
-    const response = await api.post(API_ENDPOINTS.PATIENTS.CREATE, data);
+  /**
+   * Create patient with optional login credentials
+   * Returns patient data + credentials (if auto-generated)
+   */
+  async create(data: PatientCreateInput): Promise<PatientCreateResponse> {
+    const response = await api.post(API_ENDPOINTS.PATIENTS.CREATE, {
+      fullName: data.fullName,
+      dateOfBirth: data.dateOfBirth,
+      gender: data.gender,
+      phone: data.phone,
+      alternatePhone: data.alternatePhone,
+      address: data.address,
+      artStartDate: data.artStartDate,
+      currentRegimen: data.currentRegimen,
+      // Optional credentials for patient login
+      ...(data.email && { email: data.email }),
+      ...(data.password && { password: data.password }),
+    });
+
     return response.data.data || response.data;
   },
 
   // Update patient
   async update(id: string, data: Partial<PatientCreateInput>): Promise<Patient> {
-    const response = await api.put(API_ENDPOINTS.PATIENTS.UPDATE(id), data);
+    // Don't send email/password on update (handled separately)
+    const { email, password, ...updateData } = data;
+
+    const response = await api.put(API_ENDPOINTS.PATIENTS.UPDATE(id), updateData);
     return response.data.data || response.data;
   },
 

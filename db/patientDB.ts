@@ -2,12 +2,33 @@
 import { getDatabase, generateId, now } from './database';
 import type { Patient, PatientCreateInput } from '@/types/patient';
 
+// Lock to prevent concurrent upserts for the same patient
+const upsertLocks = new Map<string, Promise<Patient>>();
+
 function generateUniqueCode(): string {
   const year = new Date().getFullYear();
   const random = Math.floor(Math.random() * 99999)
     .toString()
     .padStart(5, '0');
   return `PT-${year}-${random}`;
+}
+
+// Normalize patient data from server (handles case differences)
+function normalizePatient(patient: Patient): Patient {
+  return {
+    ...patient,
+    gender: (patient.gender?.toLowerCase() || 'male') as 'male' | 'female',
+    artStatus: (patient.artStatus?.toLowerCase().replace(/ /g, '_') ||
+      'active') as Patient['artStatus'],
+  };
+}
+
+// Normalize input data for create
+function normalizeInput(input: PatientCreateInput): PatientCreateInput {
+  return {
+    ...input,
+    gender: (input.gender?.toLowerCase() || 'male') as 'male' | 'female',
+  };
 }
 
 function mapRow(row: any): Patient {
@@ -46,6 +67,8 @@ export const patientDB = {
     const uniqueCode = generateUniqueCode();
     const timestamp = now();
 
+    const normalized = normalizeInput(input);
+
     await db.runAsync(
       `INSERT INTO patients (
         id, unique_code, full_name, date_of_birth, gender,
@@ -55,14 +78,14 @@ export const patientDB = {
       [
         id,
         uniqueCode,
-        input.fullName,
-        input.dateOfBirth,
-        input.gender,
-        input.phone,
-        input.alternatePhone || null,
-        input.address || null,
-        input.artStartDate,
-        input.currentRegimen,
+        normalized.fullName,
+        normalized.dateOfBirth,
+        normalized.gender,
+        normalized.phone,
+        normalized.alternatePhone || null,
+        normalized.address || null,
+        normalized.artStartDate,
+        normalized.currentRegimen,
         timestamp,
         timestamp,
       ]
@@ -72,50 +95,65 @@ export const patientDB = {
   },
 
   // ==================
-  // UPSERT (for real-time sync)
+  // UPSERT (for real-time sync) - WITH LOCK
   // ==================
   async upsert(patient: Patient): Promise<Patient> {
+    // Use patient ID as lock key
+    const lockKey = patient.id;
+
+    // If there's already an upsert in progress for this patient, wait for it
+    if (upsertLocks.has(lockKey)) {
+      console.log('⏳ Waiting for existing upsert to complete:', lockKey);
+      try {
+        return await upsertLocks.get(lockKey)!;
+      } catch {
+        // Previous upsert failed, continue with new one
+      }
+    }
+
+    // Create the upsert promise
+    const upsertPromise = this._doUpsert(patient);
+    upsertLocks.set(lockKey, upsertPromise);
+
+    try {
+      const result = await upsertPromise;
+      return result;
+    } finally {
+      // Clean up lock after completion
+      upsertLocks.delete(lockKey);
+    }
+  },
+
+  // Internal upsert implementation
+  async _doUpsert(patient: Patient): Promise<Patient> {
     const db = await getDatabase();
     const timestamp = now();
 
-    // Check if exists
-    const existing = await db.getFirstAsync('SELECT id FROM patients WHERE id = ?', [patient.id]);
+    // Validate required fields
+    if (!patient.id || !patient.uniqueCode) {
+      console.error('❌ Invalid patient data - missing id or uniqueCode:', patient);
+      throw new Error('Invalid patient data: missing id or uniqueCode');
+    }
 
-    if (existing) {
-      // Update existing
-      await db.runAsync(
-        `UPDATE patients SET
-          unique_code = ?,
-          full_name = ?,
-          date_of_birth = ?,
-          gender = ?,
-          phone = ?,
-          alternate_phone = ?,
-          address = ?,
-          art_start_date = ?,
-          current_regimen = ?,
-          art_status = ?,
-          next_appointment_date = ?,
-          updated_at = ?
-        WHERE id = ?`,
-        [
-          patient.uniqueCode,
-          patient.fullName,
-          patient.dateOfBirth,
-          patient.gender,
-          patient.phone,
-          patient.alternatePhone || null,
-          patient.address || null,
-          patient.artStartDate,
-          patient.currentRegimen,
-          patient.artStatus,
-          patient.nextAppointmentDate || null,
-          timestamp,
-          patient.id,
-        ]
-      );
-    } else {
-      // Insert new
+    // Normalize patient data from server
+    const normalized = normalizePatient(patient);
+
+    console.log('🔄 Upserting patient:', {
+      id: normalized.id,
+      uniqueCode: normalized.uniqueCode,
+      fullName: normalized.fullName,
+      gender: normalized.gender,
+      artStatus: normalized.artStatus,
+    });
+
+    try {
+      // Delete existing record if it exists
+      await db.runAsync('DELETE FROM patients WHERE id = ? OR unique_code = ?', [
+        normalized.id,
+        normalized.uniqueCode,
+      ]);
+
+      // Insert the new record
       await db.runAsync(
         `INSERT INTO patients (
           id, unique_code, full_name, date_of_birth, gender,
@@ -124,25 +162,29 @@ export const patientDB = {
           created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          patient.id,
-          patient.uniqueCode,
-          patient.fullName,
-          patient.dateOfBirth,
-          patient.gender,
-          patient.phone,
-          patient.alternatePhone || null,
-          patient.address || null,
-          patient.artStartDate,
-          patient.currentRegimen,
-          patient.artStatus,
-          patient.nextAppointmentDate || null,
-          patient.createdAt || timestamp,
+          normalized.id,
+          normalized.uniqueCode,
+          normalized.fullName,
+          normalized.dateOfBirth,
+          normalized.gender,
+          normalized.phone,
+          normalized.alternatePhone || null,
+          normalized.address || null,
+          normalized.artStartDate,
+          normalized.currentRegimen,
+          normalized.artStatus,
+          normalized.nextAppointmentDate || null,
+          normalized.createdAt || timestamp,
           timestamp,
         ]
       );
-    }
 
-    return patient;
+      console.log('✅ Patient upserted successfully');
+      return normalized;
+    } catch (error: any) {
+      console.error('❌ SQLite error during upsert:', error.message);
+      throw error;
+    }
   },
 
   // ==================
@@ -151,8 +193,12 @@ export const patientDB = {
   async bulkUpsert(patients: Patient[]): Promise<number> {
     let count = 0;
     for (const patient of patients) {
-      await this.upsert(patient);
-      count++;
+      try {
+        await this.upsert(patient);
+        count++;
+      } catch (error) {
+        console.error('Failed to upsert patient:', patient.id, error);
+      }
     }
     return count;
   },
@@ -178,7 +224,7 @@ export const patientDB = {
 
     if (options?.status) {
       query += ' AND art_status = ?';
-      params.push(options.status);
+      params.push(options.status.toLowerCase());
     }
 
     query += ' ORDER BY created_at DESC';
@@ -238,8 +284,12 @@ export const patientDB = {
 
     for (const [key, column] of Object.entries(fieldMap)) {
       if ((updates as any)[key] !== undefined) {
+        let value = (updates as any)[key];
+        if (key === 'gender' && value) {
+          value = value.toLowerCase();
+        }
         fields.push(`${column} = ?`);
-        values.push((updates as any)[key]);
+        values.push(value);
       }
     }
 
@@ -258,8 +308,9 @@ export const patientDB = {
   // ==================
   async updateStatus(id: string, status: Patient['artStatus']): Promise<void> {
     const db = await getDatabase();
+    const normalizedStatus = status.toLowerCase().replace(/ /g, '_');
     await db.runAsync('UPDATE patients SET art_status = ?, updated_at = ? WHERE id = ?', [
-      status,
+      normalizedStatus,
       now(),
       id,
     ]);

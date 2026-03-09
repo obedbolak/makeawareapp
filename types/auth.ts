@@ -8,7 +8,7 @@ export interface User {
   id: string;
   email: string;
   fullName: string;
-  role: UserRole; // lowercase from API
+  role: UserRole;
   phone?: string | null;
   artNumber?: string | null;
   dateOfBirth?: string | null;
@@ -16,8 +16,9 @@ export interface User {
   lastLoginAt?: string | null;
 }
 
+// Updated: Login with email OR phone
 export interface LoginRequest {
-  email: string;
+  identifier: string; // Can be email or phone number
   password: string;
 }
 
@@ -33,10 +34,10 @@ export interface LoginResponse {
 
 export interface RegisterRequest {
   fullName: string;
-  email: string;
+  email?: string; // Optional - can register with phone instead
+  phone?: string; // Optional - can register with email instead
   password: string;
-  role: RegisterRole; // uppercase for API
-  phone?: string;
+  role: RegisterRole;
 }
 
 export interface RegisterResponse {
